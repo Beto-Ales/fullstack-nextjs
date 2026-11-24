@@ -24,6 +24,8 @@
     "db:migrate:test": "node scripts/run-postgres-tests.mjs migrate",
     "db:inspect": "node scripts/db-inspection.mjs",
     "db:rehearse": "node scripts/run-postgres-tests.mjs integration postgres-rehearsal.integration.test.ts",
+    "db:compat": "node scripts/rehearse-postgres-major.mjs",
+    "db:migrate:neon": "node scripts/migrate-neon-initial.mjs",
     "staging:rehearse": "node scripts/run-staging-rehearsal.mjs",
     "pooler:check": "node scripts/run-pooler-check.mjs",
     "staging:verify": "npm run typecheck && npm run lint && drizzle-kit check && npm run db:rehearse && npm run staging:rehearse",

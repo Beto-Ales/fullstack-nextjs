@@ -17,11 +17,11 @@ const identitySql = `
     'readOnly', current_setting('transaction_read_only') = 'on',
     'journalExists', to_regclass('drizzle.__drizzle_migrations') is not null) as value
 `;
-const journalSql = `
+export const journalSql = `
   select coalesce(json_agg(json_build_object('id', id, 'hash', hash, 'when', created_at::text) order by id), '[]') as value
   from drizzle.__drizzle_migrations
 `;
-const catalogSql = `
+export const catalogSql = `
   with relations as (
     select c.*, n.nspname, format('%I.%I', n.nspname, c.relname) as qualified
     from pg_class c join pg_namespace n on n.oid=c.relnamespace
@@ -43,6 +43,9 @@ const catalogSql = `
     union all
     select 'constraint', r.qualified || '.' || quote_ident(c.conname), concat(pg_get_constraintdef(c.oid), ':', c.convalidated)
       from relations r join pg_constraint c on c.conrelid=r.oid
+      -- PostgreSQL 18 expone las restricciones NOT NULL como filas de pg_constraint (contype='n').
+      -- Ya están representadas por attnotnull en las columnas; se excluyen para conservar una huella común 15/18.
+      where c.contype <> 'n'
     union all
     select 'index', r.qualified, concat(pg_get_indexdef(r.oid), ':', i.indisvalid, ':', i.indisready)
       from relations r join pg_index i on i.indexrelid=r.oid
@@ -98,9 +101,10 @@ export async function readDatabaseState(client, expectedIdentity) {
 }
 
 function assertIdentity(identity, expected) {
-  if (!identity.readOnly || identity.major !== 15 || identity.database !== expected.database
+  const expectedMajor = expected.major ?? 15;
+  if (!identity.readOnly || identity.major !== expectedMajor || identity.database !== expected.database
     || (expected.systemId !== undefined && identity.systemId !== expected.systemId)) {
-    throw new Error("La identidad PostgreSQL 15 en solo lectura no coincide con el destino esperado.");
+    throw new Error(`La identidad PostgreSQL ${expectedMajor} en solo lectura no coincide con el destino esperado.`);
   }
 }
 

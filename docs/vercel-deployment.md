@@ -522,7 +522,7 @@ El proyecto Neon ya existe y se reutiliza: **no se crea un segundo proyecto ni s
 | Esquema y journal | `select count(*) from pg_tables where schemaname not in ('pg_catalog','information_schema');` | `0` y sin `drizzle.__drizzle_migrations` |
 | Datos personales | Revisión de tablas y contenido | Ninguno |
 
-No se crean ramas de Neon en este incremento, no se habilitan Neon Functions, Auth ni Object Storage, y no se sustituyen Drizzle ni el driver `pg`.
+No se crean ramas de Neon en este incremento, no se habilitan Neon Functions, Auth ni Object Storage, y no se sustituyen Drizzle ni el driver `pg`. El 24 de noviembre de 2026 el propietario confirmó que la base es **PostgreSQL 18.7**; el ensayo del [apartado 18.1](#181-compatibilidad-de-las-17-migraciones-con-postgresql-18) demostró que las 17 migraciones son compatibles y que el catálogo resultante es idéntico al de PostgreSQL 15.
 
 ### 17.6 Migraciones sobre la base alojada
 
@@ -538,6 +538,8 @@ Remove-Variable secure
 npm run db:migrate:dev      # imprime host, puerto y base antes de aplicar; rechaza nombres de prueba
 $env:DATABASE_URL = $null   # limpiar al terminar
 ```
+
+El incremento 11.6 sustituye esta ejecución por `npm run db:migrate:neon`, que no carga `.env`, exige identidad de proyecto, rama y base, TLS con `sslmode=verify-full`, base vacía y una autorización escrita explícita, y verifica journal y catálogo al terminar ([apartado 18](#18-ensayo-postgresql-18-y-ejecutor-de-migración-neon-incremento-116)). `db:migrate:dev` sigue siendo la guarda de DEV y no se apunta a Neon.
 
 Verificación de identidad y de esquema con la misma cadena, también sin mostrarla:
 
@@ -625,6 +627,94 @@ Hecho: el cambio de estrategia documentado, `engines.node` fijado y probado, la 
 - Humo contra el endpoint `-pooler` real ([apartado 16.8](#168-humo-del-agrupador-alojado-y-validación-del-preview)) y validación alojada del [apartado 17.9](#179-validación-alojada).
 
 H03 sigue abierto: este incremento no lo resuelve.
+
+## 18. Ensayo PostgreSQL 18 y ejecutor de migración Neon (incremento 11.6)
+
+El propietario confirmó el 24 de noviembre de 2026, con tres consultas de solo lectura en el SQL Editor de Neon, el destino real: proyecto `art_workshop`, rama `production`, base `neondb`, rol `neondb_owner`, **PostgreSQL 18.7**, plan Free, región Fráncfort, **0 tablas de usuario** y `to_regclass('drizzle.__drizzle_migrations')` nulo. La línea base del repositorio es PostgreSQL 15.20, así que antes de escribir nada en esa base se ensayó la compatibilidad en local.
+
+### 18.1 Compatibilidad de las 17 migraciones con PostgreSQL 18
+
+`npm run db:compat` (`scripts/rehearse-postgres-major.mjs`) aplica el journal completo en dos contenedores desechables —`postgres:15` y `postgres:18.7`— con datos en `tmpfs`, contraseña aleatoria por ejecución, etiqueta de propiedad, puerto aleatorio en loopback y retirada automática. Cada instancia se verifica por separado (journal fila a fila, catálogo, `pg_advisory_xact_lock`, `SET LOCAL` y rollback) y después se comparan entre sí y contra `scripts/db-schema-fingerprints.json`. Resultado del 24 de noviembre de 2026, **19 comprobaciones**:
+
+| Comprobación | PostgreSQL 15.20 | PostgreSQL 18.7 |
+| --- | --- | --- |
+| Migraciones aplicadas | 17 | 17 |
+| Última entrada del journal | `0016_habitual_reservation_provenance` | idéntica |
+| Journal (hash y `created_at`) | — | idéntico a 15 |
+| Relaciones (tablas, vistas y secuencia del journal) | 21 | 21 |
+| Columnas | 194 | 194 |
+| Restricciones | 72 | 72 |
+| Índices | 68 | 68 |
+| Enums / funciones / secuencias / triggers | 15 / 1 / 1 / 1 | iguales |
+| Huella SHA-256 del catálogo | `1714744711cd…` | `1714744711cd…` |
+| `pg_advisory_xact_lock`, `SET LOCAL`, rollback | correctos | correctos |
+| Contenedores retirados y DEV/TEST intactos | sí | sí |
+
+La única diferencia observada es de catálogo, no de esquema: **PostgreSQL 18 registra las restricciones `NOT NULL` como filas de `pg_constraint` (`contype='n'`, nombres `tabla_columna_not_null`)**, 140 filas que PostgreSQL 15 no expone. Como `attnotnull` ya forma parte de la huella por columna, `scripts/db-inspection.mjs` las excluye de la consulta de catálogo; con esa normalización el catálogo vuelve a ser idéntico byte a byte entre 15 y 18 y la huella común sigue siendo `1714744711cd…`. **No se añadió ni se modificó ninguna migración**, y la inspección local mantiene intacto su comportamiento en PostgreSQL 15.
+
+### 18.2 Por qué no se usa `db:migrate:dev` sobre Neon
+
+`scripts/run-db-migrate.mjs` sigue siendo la guarda de DEV y no se ha relajado. No sirve como ejecutor alojado porque:
+
+- Carga `.env`, `.env.local` y el resto de archivos de entorno del proyecto y delega en `drizzle-kit migrate`, que vuelve a leer `DATABASE_URL` desde ese entorno.
+- Solo rechaza nombres de base con los tokens `test`, `testing`, `e2e` y `ci`; `neondb` pasaría, y no comprueba identidad de proyecto, rama, rol ni versión.
+- No exige TLS verificado, no rechaza el endpoint agrupado y no confirma que la base esté vacía.
+- No verifica después el journal ni el catálogo, y no hay forma de exigir una autorización escrita con el nombre exacto de la base.
+
+### 18.3 Ejecutor `npm run db:migrate:neon`
+
+`scripts/migrate-neon-initial.mjs` es el único procedimiento previsto para la migración inicial alojada. Reutiliza el catálogo y el journal de `scripts/db-inspection.mjs` y añade:
+
+| # | Protección | Cómo se aplica |
+| --- | --- | --- |
+| 1 | Identificación positiva | Exige `NEON_EXPECTED_PROJECT`, `NEON_EXPECTED_BRANCH`, `NEON_EXPECTED_DATABASE`, `NEON_EXPECTED_USER` y `NEON_EXPECTED_MAJOR`; imprime el destino antes de conectar |
+| 2 | Destino incorrecto | El host debe terminar en `.neon.tech`, no puede contener `-pooler`, el puerto debe ser 5432, y la base y el rol de la cadena deben coincidir con los esperados |
+| 3 | TLS verificado | `sslmode=verify-full` obligatorio; se rechaza cualquier otro modo y cualquier parámetro no admitido; además se comprueba `pg_stat_ssl` |
+| 4 | Rechazo de DEV/TEST | Hosts locales prohibidos y comparación de identidad (host, puerto, base) con `TEST_DATABASE_URL`, `DEV_DATABASE_URL` y `PERSISTENT_TEST_DATABASE_URL` si existen en el proceso |
+| 5 | Base vacía | Rechaza cualquier tabla de usuario, esquema ajeno o journal con filas; solo admite la base vacía o el resto reanudable de un intento fallido (`drizzle` con journal a cero) |
+| 6 | Autorización específica | `NEON_AUTHORIZATION` debe ser exactamente `<proyecto>/<rama>/<base>`; sin ese valor el proceso se detiene antes de conectar |
+| 7 | Aplicación `0000`–`0016` | Migrador de Drizzle sobre una única transacción: o se registran las 17 entradas o no queda ningún cambio |
+| 8 | Verificación final | 17 filas de journal con hash y `created_at` idénticos al repositorio, última `0016_habitual_reservation_provenance`, huella `1714744711cd…` y errores de catálogo a cero |
+| 9 | Fallos seguros | Si el migrador falla, se relee el journal y se informa de las entradas aplicadas sin reintentar a ciegas |
+| 10 | Sin secretos en logs | Solo se imprime host, base, rol y versión; la cadena y la contraseña se redactan en cualquier mensaje, y `NEON_DIRECT_URL` se elimina del entorno del proceso al inicio |
+
+No carga `.env` ni escribe en ningún archivo de entorno, así que no puede sustituir las credenciales DEV/TEST ni sobrescribir `.env` o `.env.compose.local`.
+
+### 18.4 Comando del propietario
+
+La cadena la introduce el propietario en su terminal; no se pega en el chat, no se escribe en el repositorio y no se declara como variable de usuario ni de sistema. El bloque pide la cadena de forma oculta, la limita al proceso y libera el `BSTR` en `finally`:
+
+```powershell
+$secure = Read-Host -AsSecureString "Cadena DIRECTA de Neon (con sslmode=verify-full)"
+$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+try {
+  $env:NEON_DIRECT_URL = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+  $env:NEON_EXPECTED_PROJECT  = "art_workshop"
+  $env:NEON_EXPECTED_BRANCH   = "production"
+  $env:NEON_EXPECTED_DATABASE = "neondb"
+  $env:NEON_EXPECTED_USER     = "neondb_owner"
+  $env:NEON_EXPECTED_MAJOR    = "18"
+  $env:NEON_AUTHORIZATION     = "art_workshop/production/neondb"   # autorización escrita
+  npm run db:migrate:neon
+} finally {
+  Remove-Item Env:NEON_DIRECT_URL, Env:NEON_AUTHORIZATION, Env:NEON_EXPECTED_PROJECT,
+    Env:NEON_EXPECTED_BRANCH, Env:NEON_EXPECTED_DATABASE, Env:NEON_EXPECTED_USER,
+    Env:NEON_EXPECTED_MAJOR -ErrorAction SilentlyContinue
+  [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+  $bstr = [IntPtr]::Zero
+  $secure = $null
+}
+```
+
+`Read-Host -AsSecureString` no muestra lo tecleado y PowerShell no guarda el valor en el historial, que solo registra la línea de comandos. Límites que se declaran sin prometer de más: `PtrToStringBSTR` crea una cadena .NET inmutable que no se puede borrar, la copia del `SecureString` y el valor del entorno del proceso hijo viven hasta que el recolector o el proceso los liberan, y el archivo de paginación o la hibernación pueden conservar restos. Si la cadena se copia desde el portapapeles, conviene vaciarlo después. No se afirma una eliminación absoluta de la memoria.
+
+### 18.5 Autorización pendiente y verificación posterior
+
+El 24 de noviembre de 2026 **no se ejecutó nada contra Neon**: ni conexión, ni migración, ni escritura. El ejecutor está preparado y se probaron solo sus rutas de rechazo —endpoint agrupado, `sslmode=require`, host local, base distinta, parámetro no admitido y autorización ausente o distinta—, todas verificadas sin red y sin mostrar la cadena.
+
+Para continuar hace falta la autorización escrita del propietario sobre `art_workshop / production / neondb`, que se materializa en `NEON_AUTHORIZATION`. Después de ejecutar el bloque del apartado 18.4 se espera: 17 filas de journal, última `0016_habitual_reservation_provenance`, huella `1714744711cd…`, catálogo idéntico al de PostgreSQL 15 y ninguna escritura en DEV ni TEST. Los pasos siguientes siguen siendo el humo contra el endpoint `-pooler` real (apartado 16.8), las variables de Production del apartado 17.4 y el primer despliegue del apartado 17.8.
+
+Límites conocidos de la identificación: la rama no se puede probar por SQL con el rol `neondb_owner`, así que se sostiene con el nombre de host del endpoint, el proyecto y la rama que confirma el panel, más la autorización escrita; y `pg_control_system()` no está disponible sin superusuario, por lo que la ruta de `db:inspect` con identificador de sistema queda para DEV y TEST.
 
 ## Documentación relacionada
 
