@@ -432,7 +432,7 @@ Cuando exista la base de Preview y esté migrada, el humo pendiente (read-only, 
 
 | Comprobación | Consulta o acción | Resultado esperado |
 | --- | --- | --- |
-| TLS efectivo | `select ssl from pg_stat_ssl where pid = pg_backend_pid();` | `t` tanto por la cadena directa como por la agrupada |
+| TLS efectivo | `sslmode=verify-full` en la cadena y, en el cliente, socket TLS con certificado verificado (`TLSv1.3`, `authorized`, `CN`); `select ssl from pg_stat_ssl where pid = pg_backend_pid();` informa `f` en Neon porque el TLS termina en el proxy | Cifrado verificado por las dos cadenas; `pg_stat_ssl` no sirve como prueba en Neon |
 | Journal | `select count(*) from drizzle.__drizzle_migrations;` y la última fila | 17 y `0016_habitual_reservation_provenance` |
 | Catálogo | Huella por la conexión directa y por la agrupada | Idéntica entre ambas, y `1714744711cd…` |
 | Bloqueo de transacción | `pg_advisory_xact_lock(903000042)` en una conexión y `pg_try_advisory_xact_lock` en otra | `false` mientras la primera no confirma; `true` después |
@@ -669,7 +669,7 @@ La única diferencia observada es de catálogo, no de esquema: **PostgreSQL 18 r
 | --- | --- | --- |
 | 1 | Identificación positiva | Exige `NEON_EXPECTED_PROJECT`, `NEON_EXPECTED_BRANCH`, `NEON_EXPECTED_DATABASE`, `NEON_EXPECTED_USER` y `NEON_EXPECTED_MAJOR`; imprime el destino antes de conectar |
 | 2 | Destino incorrecto | El host debe ser un endpoint directo de Neon (`ep-….neon.tech`, sin `-pooler`), el puerto debe ser 5432, y la base y el rol de la cadena deben coincidir con los esperados |
-| 3 | TLS verificado | `sslmode=verify-full` obligatorio; se rechazan otros modos, parámetros no admitidos, parámetros repetidos y `channel_binding=require`, que el driver `pg` 8.16.3 no implementa y por tanto no se acepta en silencio; además se comprueba `pg_stat_ssl` |
+| 3 | TLS verificado | `sslmode=verify-full` obligatorio; se rechazan otros modos, parámetros no admitidos, parámetros repetidos y `channel_binding=require`, que la versión instalada de `pg` no activa desde la URL y por tanto no se acepta en silencio; el cifrado y la validación se prueban en el socket del cliente (`TLSv1.3`, certificado autorizado, `CN`) y `pg_stat_ssl` se registra como informativo —en Neon llega `false` porque el TLS termina en el proxy del endpoint— |
 | 4 | Rechazo de DEV/TEST | Hosts locales prohibidos y comparación de identidad (host, puerto, base) con `TEST_DATABASE_URL`, `DEV_DATABASE_URL` y `PERSISTENT_TEST_DATABASE_URL` si existen en el proceso |
 | 5 | Base vacía | Rechaza cualquier tabla fuera del journal, cualquier objeto ajeno en `drizzle`, cualquier esquema ajeno y cualquier journal con filas; solo admite la base vacía o el resto reanudable de un intento fallido (esquema `drizzle` con `__drizzle_migrations` a cero) |
 | 6 | Autorización específica | `NEON_AUTHORIZATION` debe ser exactamente `<proyecto>/<rama>/<base>`; sin ese valor el proceso se detiene antes de conectar |
@@ -682,7 +682,7 @@ No carga `.env` ni escribe en ningún archivo de entorno, así que no puede sust
 
 ### 18.4 Comando del propietario
 
-La cadena la introduce el propietario en su terminal; no se pega en el chat, no se escribe en el repositorio y no se declara como variable de usuario ni de sistema. Neon entrega por defecto `sslmode=require&channel_binding=require`: hay que cambiar el modo por `sslmode=verify-full` y dejar `channel_binding=disable` o quitar ese parámetro, porque `pg` 8.16.3 no lo implementa. El bloque pide la cadena de forma oculta, la limita al proceso, comprueba el código de salida y libera el `BSTR` en `finally`:
+La cadena no se pega en el chat, no se escribe en el repositorio y no se declara como variable de usuario ni de sistema. Neon entrega por defecto `sslmode=require&channel_binding=require`: hay que cambiar el modo por `sslmode=verify-full` y dejar `channel_binding=disable` o quitar ese parámetro, porque la versión instalada de `pg` (8.23.1; el rango declarado es `^8.16.3`) solo activa SCRAM-SHA-256-PLUS con la opción explícita `enableChannelBinding`, no con ese parámetro de la URL. El bloque pide la cadena de forma oculta, la limita al proceso, comprueba el código de salida y libera el `BSTR` en `finally`:
 
 ```powershell
 Remove-Item Env:NEON_DIRECT_URL, Env:NEON_AUTHORIZATION, Env:NEON_EXPECTED_PROJECT, Env:NEON_EXPECTED_BRANCH, Env:NEON_EXPECTED_DATABASE, Env:NEON_EXPECTED_USER, Env:NEON_EXPECTED_MAJOR -ErrorAction SilentlyContinue   # restos de una sesión anterior
@@ -713,15 +713,17 @@ try {
 
 `Read-Host -AsSecureString` no muestra lo tecleado y PowerShell no guarda el valor en el historial, que solo registra la línea de comandos. Límites que se declaran sin prometer de más: `PtrToStringBSTR` crea una cadena .NET inmutable que no se puede borrar, la copia del `SecureString` y el valor del entorno del proceso hijo viven hasta que el recolector o el proceso los liberan, y el archivo de paginación o la hibernación pueden conservar restos. Si la cadena se copia desde el portapapeles, conviene vaciarlo después. No se afirma una eliminación absoluta de la memoria.
 
-### 18.5 Autorización escrita y verificación posterior
+### 18.5 Autorización escrita, ejecución y verificación posterior
 
-El 24 de noviembre de 2026 **no se ejecutó nada contra Neon**: ni conexión, ni migración, ni escritura. El ejecutor está preparado y se probaron solo sus rutas de rechazo —endpoint agrupado, `sslmode=require`, host local, base distinta, parámetro no admitido y autorización ausente o distinta—, todas verificadas sin red y sin mostrar la cadena.
+La autorización escrita del propietario sobre `art_workshop / production / neondb` quedó concedida el 24 de noviembre de 2026 y se materializó en `NEON_AUTHORIZATION`. Ese mismo día, y **después** de las correcciones del apartado 18.6, la migración inicial se ejecutó una única vez con `npm run db:migrate:neon` y terminó con código 0.
 
-La autorización escrita del propietario sobre `art_workshop / production / neondb` quedó concedida el 24 de noviembre de 2026 y se materializa en `NEON_AUTHORIZATION`; la ejecución sigue en manos del propietario, con el bloque del apartado 18.4. Después de ejecutarlo se espera: 17 filas de journal, última `0016_habitual_reservation_provenance`, huella `1714744711cd…`, catálogo idéntico al de PostgreSQL 15 y ninguna escritura en DEV ni TEST. Los pasos siguientes siguen siendo el humo contra el endpoint `-pooler` real (apartado 16.8), las variables de Production del apartado 17.4 y el primer despliegue del apartado 17.8.
+Resultado comprobado por el ejecutor contra el servidor: host directo `ep-rapid-mud-…` (endpoint `c-10` de Fráncfort), base `neondb`, rol `neondb_owner`, PostgreSQL 18.7, puerto 5432, TLSv1.3 con certificado verificado (`CN *.c-10.eu-central-1.aws.neon.tech`), 17/17 entradas de journal, última `0016_habitual_reservation_provenance`, huella `1714744711cd…` y catálogo de 21 relaciones, 194 columnas, 72 restricciones, 68 índices, 15 enums, 1 función, 1 secuencia y 1 trigger. DEV y TEST quedaron como estaban (6 y 7 entradas de journal) porque ningún comando de este apartado apunta a ellos.
+
+La cadena no se pegó en el chat, no se escribió en el repositorio ni en archivos de entorno y no quedó declarada en variables de usuario ni de sistema. La conexión la abrió un ejecutor temporal fuera del repositorio que leyó la cadena del portapapeles de Windows, la validó, la pasó solo al proceso hijo y la borró del portapapeles al terminar; el archivo temporal se eliminó después y no contenía ningún secreto. Los pasos siguientes siguen siendo el humo contra el endpoint `-pooler` real (apartado 16.8), las variables de Production del apartado 17.4 y el primer despliegue del apartado 17.8.
 
 Límites conocidos de la identificación: la rama no se puede probar por SQL con el rol `neondb_owner`, así que se sostiene con el nombre de host del endpoint, el proyecto y la rama que confirma el panel, más la autorización escrita; y `pg_control_system()` no está disponible sin superusuario, por lo que la ruta de `db:inspect` con identificador de sistema queda para DEV y TEST.
 
-El apartado [18.6](#186-auditoría-del-ejecutor-antes-de-la-ejecución-incremento-117) documenta la auditoría posterior del ejecutor y las cuatro correcciones aplicadas antes de cualquier conexión con Neon.
+El apartado [18.6](#186-auditoría-del-ejecutor-antes-de-la-ejecución-incremento-117) documenta la auditoría del ejecutor, las cuatro correcciones aplicadas antes de la primera conexión con Neon y el quinto defecto que apareció al conectar y que también quedó corregido.
 
 ### 18.6 Auditoría del ejecutor antes de la ejecución (incremento 11.7)
 
@@ -734,7 +736,9 @@ La auditoría encontró cuatro defectos que se corrigieron **antes** de conectar
 | Patrón `LIKE` con barra duplicada en el estado previo | `pg_toast` se contaba como esquema ajeno y la migración se habría rechazado siempre | Filtro `!~ '^pg_'` en tablas de usuario y esquemas ajenos |
 | `__drizzle_migrations_id_seq` y `__drizzle_migrations_pkey` no excluidos | El esquema `drizzle` se veía con objetos ajenos y el reintento se habría rechazado | Lista de exclusión con tabla, secuencia e índice del journal |
 | `__drizzle_migrations` contaba como tabla de usuario | El estado «reanudable» era inalcanzable: cualquier reintento se rechazaba | Las tablas de usuario excluyen solo el journal; el residuo se admite con journal a cero |
-| `channel_binding=require` se aceptaba en silencio | `pg` 8.16.3 no implementa channel binding y la exigencia se perdía | Se rechaza con mensaje explícito; `disable` y `prefer` siguen admitidos y el TLS no se degrada |
+| `channel_binding=require` se aceptaba en silencio | El driver no activa SCRAM-SHA-256-PLUS desde la URL y la exigencia se perdía | Se rechaza con mensaje explícito; `disable` y `prefer` siguen admitidos y el TLS no se degrada |
+
+La ejecución real añadió un quinto defecto, visible solo al primer contacto con Neon: el estado previo exigía `pg_stat_ssl.ssl = true`, y en Neon ese indicador llega `false` porque el TLS del endpoint termina en el proxy y el backend recibe la conexión sin cifrar desde él. El handshake del cliente sí era `verify-full` y el certificado estaba verificado, así que la comprobación pasó a basarse en el socket del cliente —`TLSv1.3`, certificado autorizado y `CN` del servidor— y a tratar `pg_stat_ssl` como informativo, con nota explícita en la salida. Un `sslmode=verify-full` que se conecta demuestra cifrado y validación: si el servidor no ofreciera TLS, `pg` aborta con «The server does not support SSL connections».
 
 Las pruebas nuevas usaron solo PostgreSQL desechable. Matriz del estado previo sobre PostgreSQL 18.7 (tablas de usuario / objetos ajenos en `drizzle` / esquemas ajenos / journal):
 
@@ -748,11 +752,11 @@ Las pruebas nuevas usaron solo PostgreSQL desechable. Matriz del estado previo s
 
 El migrador real y el verificador del propio ejecutor se ensayaron sobre otra instancia desechable de PostgreSQL 18.7: 17 entradas de journal, última `0016_habitual_reservation_provenance`, huella `1714744711cd63978190788094609b8c7954e0ed42e5e24459b902b5681de2a3`, cero errores y catálogo de 21 relaciones, 194 columnas, 72 restricciones, 68 índices, 15 enums, 1 función, 1 secuencia y 1 trigger. Diez rutas de rechazo —`-pooler`, host que no empieza por `ep-`, `sslmode=require`, `channel_binding=require`, parámetro repetido, parámetro no admitido, `connect_timeout` no numérico, host local, base distinta y destino compartido con `DEV_DATABASE_URL`— devolvieron código 1 sin red, sin secretos y sin escribir nada.
 
-DEV y TEST se leyeron en solo lectura y quedaron como estaban: DEV con 6 entradas de journal y TEST con 7, por debajo de `0016` desde antes de este incremento; ningún comando de este apartado apunta a ellos. El estado completo de 17 migraciones solo existe en las bases desechables de ensayo.
+DEV y TEST se leyeron en solo lectura y quedaron como estaban: DEV con 6 entradas de journal y TEST con 7, por debajo de `0016` desde antes de este incremento; ningún comando de este apartado apunta a ellos. El estado completo de 17 migraciones existe ahora en `neondb` y en las bases desechables de ensayo.
 
 Si el migrador fallara, el esquema `drizzle` y su tabla de journal sobreviven al error porque Drizzle los crea fuera de la transacción, mientras que las 17 migraciones y sus filas de journal se confirman o revierten juntas. Antes de reintentar hay que comprobar desde el SQL Editor que no existe ninguna tabla de usuario, que `drizzle.__drizzle_migrations` tiene 0 filas y que no hay objetos ajenos; el ejecutor acepta exactamente ese residuo y nada más. No se reintenta a ciegas.
 
-La migración sigue **pendiente**: este incremento no conectó con Neon. Se ejecuta con el bloque corregido del apartado 18.4, después de la autorización escrita sobre `art_workshop / production / neondb`.
+La migración **está hecha**: se ejecutó el 24 de noviembre de 2026 con código 0 y el resultado consta en el apartado 18.5. El residuo reanudable sigue documentado por si un despliegue futuro necesitara rehacer las 17 migraciones en otra base vacía; en `neondb` ya no aplica.
 
 ### 18.7 Comprobación desde el SQL Editor (solo lectura)
 

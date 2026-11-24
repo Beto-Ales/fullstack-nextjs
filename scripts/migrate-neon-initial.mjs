@@ -179,6 +179,21 @@ const neonIdentitySql = `
 
 const neonInspectionSettings = "set local search_path=pg_catalog; set local statement_timeout='20s'; set local lock_timeout='5s'";
 
+// Neon termina TLS en el proxy del endpoint: el backend puede no ver la sesión
+// cifrada (`pg_stat_ssl.ssl = false`) aunque el cliente haya completado un
+// handshake verify-full. La prueba fiable es el socket del cliente.
+function tlsEvidence(client) {
+  const stream = client?.connection?.stream ?? client?.stream;
+  if (!stream || stream.encrypted !== true) return { tls: false, authorized: false, protocol: null, peer: null };
+  const certificate = stream.getPeerCertificate?.() ?? {};
+  return {
+    tls: true,
+    authorized: stream.authorized === true,
+    protocol: stream.getProtocol?.() ?? null,
+    peer: certificate?.subject?.CN ?? null,
+  };
+}
+
 async function readEmptyState(client) {
   await client.query("begin isolation level repeatable read read only");
   try {
@@ -241,9 +256,18 @@ async function main(env = process.env) {
   await client.connect();
   try {
     const before = await readEmptyState(client);
-    console.log(`[neon] Servidor ${before.version}, TLS ${before.tls}, puerto ${before.port}, `
-      + `base ${before.database}, rol ${before.user}, modo ${before.major}.`);
-    if (before.ssl !== true) fail("La conexión no está cifrada con TLS.");
+    const wire = tlsEvidence(client);
+    console.log(`[neon] Servidor ${before.version}, puerto ${before.port}, base ${before.database}, `
+      + `rol ${before.user}, modo ${before.major}.`);
+    console.log(`[neon] TLS del cliente: ${wire.tls
+      ? `activo (${wire.protocol ?? "TLS"}), certificado ${wire.authorized ? "verificado" : "NO verificado"}, CN ${wire.peer ?? "desconocido"}`
+      : "ausente"}; el backend informa ssl=${before.ssl ?? "null"}, ${before.tls ?? "sin versión"}.`);
+    if (!wire.tls) fail("La conexión no usa TLS.");
+    if (!wire.authorized) fail("El certificado del servidor no se pudo verificar con sslmode=verify-full.");
+    if (before.ssl !== true) {
+      console.log("[neon] Nota: el backend no ve la sesión cifrada porque el TLS termina en el proxy de Neon; "
+        + "la garantía la aporta el handshake verify-full del cliente.");
+    }
     if (before.port !== 5432) fail(`El puerto efectivo es ${before.port}; se esperaba el endpoint directo 5432.`);
     if (before.user !== expected.user || before.login !== expected.user) {
       fail(`El rol efectivo no coincide con ${expected.user}.`);
