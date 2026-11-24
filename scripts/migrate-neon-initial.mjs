@@ -22,6 +22,8 @@ import {
 
 const HEAD_TAG = "0016_habitual_reservation_provenance";
 const ALLOWED_PARAMETERS = new Set(["sslmode", "channel_binding", "connect_timeout"]);
+const ALLOWED_CHANNEL_BINDING = new Set(["disable", "prefer"]);
+const NEON_HOST = /^ep-[a-z0-9-]+(\.[a-z0-9-]+)+\.neon\.tech$/;
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "host.docker.internal"]);
 const COMPARED_VARIABLES = ["TEST_DATABASE_URL", "DEV_DATABASE_URL", "PERSISTENT_TEST_DATABASE_URL"];
 const secrets = [];
@@ -67,18 +69,34 @@ function parseTargetUrl(raw) {
   }
   if (url.hash) fail("NEON_DIRECT_URL no debe contener fragmentos.");
   const host = url.hostname.toLowerCase();
-  if (!host.endsWith(".neon.tech")) fail("NEON_DIRECT_URL debe apuntar a un endpoint de Neon (*.neon.tech).");
   if (host.includes("-pooler.")) fail("NEON_DIRECT_URL debe usar el endpoint directo, no el agrupado (-pooler).");
-  if (LOCAL_HOSTS.has(host)) fail("NEON_DIRECT_URL no puede apuntar a un destino local.");
+  if (LOCAL_HOSTS.has(host) || host.endsWith(".local") || host.endsWith(".internal")) {
+    fail("NEON_DIRECT_URL no puede apuntar a un destino local.");
+  }
+  if (!NEON_HOST.test(host)) fail("NEON_DIRECT_URL debe apuntar al endpoint directo de Neon (ep-….neon.tech).");
   if ((url.port || "5432") !== "5432") fail("NEON_DIRECT_URL debe usar el puerto 5432 del endpoint directo.");
   for (const parameter of url.searchParams.keys()) {
     if (!ALLOWED_PARAMETERS.has(parameter)) fail(`NEON_DIRECT_URL contiene el parámetro no admitido "${parameter}".`);
   }
+  const repeated = [...new Set(url.searchParams.keys())]
+    .filter((parameter) => url.searchParams.getAll(parameter).length > 1);
+  if (repeated.length > 0) fail(`NEON_DIRECT_URL repite el parámetro "${repeated[0]}"; deja una sola aparición.`);
+  const problems = [];
   if (url.searchParams.get("sslmode") !== "verify-full") {
-    fail("NEON_DIRECT_URL debe incluir sslmode=verify-full (validación de certificado y nombre de host).");
+    problems.push("sslmode debe ser verify-full (validación de certificado y nombre de host)");
   }
+  const channelBinding = url.searchParams.get("channel_binding");
+  if (channelBinding !== null && !ALLOWED_CHANNEL_BINDING.has(channelBinding)) {
+    problems.push(`channel_binding debe ser disable o desaparecer, porque pg 8.16.3 no implementa "${channelBinding}"`);
+  }
+  const connectTimeout = url.searchParams.get("connect_timeout");
+  if (connectTimeout !== null && !/^[1-9][0-9]{0,2}$/.test(connectTimeout)) {
+    problems.push("connect_timeout debe ser un entero entre 1 y 300 segundos");
+  }
+  if (problems.length > 0) fail(`NEON_DIRECT_URL no es segura: ${problems.join("; ")}.`);
   if (!url.password) fail("NEON_DIRECT_URL no contiene contraseña.");
   remember(raw);
+  remember(url.password);
   remember(decodeURIComponent(url.password));
   return {
     url,
@@ -142,11 +160,13 @@ const emptyStateSql = `
     'tls', (select version from pg_stat_ssl where pid = pg_backend_pid()),
     'journalExists', to_regclass('drizzle.__drizzle_migrations') is not null,
     'userTables', (select count(*)::int from pg_tables
-      where schemaname not in ('pg_catalog', 'information_schema')
-        and schemaname not like 'pg\\_toast%' and schemaname not like 'pg\\_temp%'),
+      where schemaname not in ('pg_catalog', 'information_schema') and schemaname !~ '^pg_'
+        and not (schemaname = 'drizzle' and tablename = '__drizzle_migrations')),
+    'drizzleObjects', (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'drizzle'
+        and c.relname not in ('__drizzle_migrations', '__drizzle_migrations_id_seq', '__drizzle_migrations_pkey')),
     'otherSchemas', (select count(*)::int from pg_namespace
-      where nspname not in ('pg_catalog', 'information_schema', 'public', 'drizzle')
-        and nspname not like 'pg\\_toast%' and nspname not like 'pg\\_temp%')
+      where nspname not in ('pg_catalog', 'information_schema', 'public', 'drizzle') and nspname !~ '^pg_')
   ) as value
 `;
 
@@ -235,6 +255,10 @@ async function main(env = process.env) {
     if (before.otherSchemas !== 0) {
       fail(`La base contiene ${before.otherSchemas} esquemas ajenos; detente y revisa antes de migrar.`);
     }
+    if (before.drizzleObjects !== 0) {
+      fail(`El esquema drizzle contiene ${before.drizzleObjects} objetos ajenos al journal; `
+        + "detente y revisa antes de migrar.");
+    }
     const empty = before.userTables === 0 && !before.journalExists;
     const resumable = before.userTables === 0 && before.journalExists && before.journalRows === 0;
     if (!empty && !resumable) {
@@ -265,6 +289,11 @@ async function main(env = process.env) {
     if (report.errors.length > 0) fail(`Verificación final fallida: ${report.errors.join(" ")}`);
     console.log(`[neon] OK journal ${state.journal.length}/${migrations.length}, última ${report.last}, `
       + `huella ${schemaFingerprint(state.catalog).slice(0, 12)}… (idéntica a la línea base PostgreSQL 15/18).`);
+    const counts = {};
+    for (const [kind] of state.catalog) counts[kind] = (counts[kind] ?? 0) + 1;
+    console.log(`[neon] Catálogo ${counts.relation ?? 0} relaciones, ${counts.column ?? 0} columnas, `
+      + `${counts.constraint ?? 0} restricciones, ${counts.index ?? 0} índices, ${counts.enum ?? 0} enums, `
+      + `${counts.function ?? 0} funciones, ${counts.sequence ?? 0} secuencias, ${counts.trigger ?? 0} triggers.`);
     console.log("[neon] Base alojada migrada y verificada. DEV y TEST locales no se han tocado.");
   } finally {
     await client.end().catch(() => {});
