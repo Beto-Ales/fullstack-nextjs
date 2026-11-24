@@ -754,6 +754,24 @@ Si el migrador fallara, el esquema `drizzle` y su tabla de journal sobreviven al
 
 La migración sigue **pendiente**: este incremento no conectó con Neon. Se ejecuta con el bloque corregido del apartado 18.4, después de la autorización escrita sobre `art_workshop / production / neondb`.
 
+### 18.7 Comprobación desde el SQL Editor (solo lectura)
+
+Después de la ejecución, estas consultas confirman el resultado desde Neon sin escribir nada. Los valores esperados se obtuvieron de una base desechable migrada con el mismo journal:
+
+```sql
+select current_database(), current_user, current_setting('server_version');
+select count(*) from drizzle.__drizzle_migrations;                                  -- 17
+select id, created_at from drizzle.__drizzle_migrations order by id desc limit 1;   -- 17, 1795436382959
+select count(*) from pg_tables where schemaname = 'public';                         -- 19
+select count(*) from pg_indexes where schemaname = 'public';                        -- 67
+select count(*) from pg_constraint c join pg_namespace n on n.oid = c.connamespace
+  where n.nspname = 'public' and c.contype <> 'n';                                  -- 71
+select count(distinct t.oid) from pg_type t join pg_enum e on e.enumtypid = t.oid
+  join pg_namespace n on n.oid = t.typnamespace where n.nspname = 'public';         -- 15
+```
+
+El esquema `drizzle` aporta 1 tabla y 1 índice, que completan los totales 68 índices y 72 restricciones del recuento que imprime el ejecutor. La huella no se puede recalcular desde el editor porque depende del inventario completo de `scripts/db-inspection.mjs`; su valor `1714744711cd…` lo aporta la salida del ejecutor.
+
 ## Documentación relacionada
 
 - [Ensayo de despliegue en staging](staging-deployment.md): compilación, arranque y humo HTTP sobre PostgreSQL desechable; el 11.1 que sirve de referencia local.
