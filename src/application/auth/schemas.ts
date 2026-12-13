@@ -23,7 +23,7 @@ export type LoginInput = z.infer<typeof loginInputSchema>;
 
 export const createSuperAdminInputSchema = z.object({
   email: emailSchema,
-  password: passwordSchema,
+  password: newPasswordSchema,
 });
 
 export type CreateSuperAdminInput = z.infer<typeof createSuperAdminInputSchema>;
