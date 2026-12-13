@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { loginInputSchema } from "@/src/application/auth/schemas";
+import { createSuperAdminInputSchema, loginInputSchema } from "@/src/application/auth/schemas";
 
 describe("loginInputSchema", () => {
   it("normalizes valid login input", () => {
@@ -36,3 +36,10 @@ describe("loginInputSchema", () => {
   });
 });
 
+
+describe("createSuperAdminInputSchema", () => {
+  it.each([[18, true], [19, false]])("enforces the bcrypt byte limit with %i emojis", (count, success) => {
+    const password = String.fromCodePoint(0x1f642).repeat(count);
+    expect(createSuperAdminInputSchema.safeParse({ email: "admin@example.test", password }).success).toBe(success);
+  });
+});

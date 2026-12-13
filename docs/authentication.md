@@ -113,45 +113,13 @@ Un abuso sostenido puede agotar repetidamente el presupuesto de un correo conoci
 
 ## Creación inicial del superadministrador
 
-Desde la raíz del repositorio, confirma primero el destino efectivo. El siguiente comando usa la misma carga de configuración que el script de alta y valida `DATABASE_URL` con el selector DEV del repositorio. Solo muestra host, puerto y nombre de la base. Para el entorno local predeterminado debe mostrar `localhost:5432/fullstack_nextjs`.
+El comando `npm run admin:create-super-admin` queda reservado al destino Neon Production aprobado. El hostname directo todavía no está habilitado en el código. Antes de habilitarlo, cotejarlo de forma independiente con el endpoint directo de la rama Production en el panel de Neon y revisar el cambio de política. Revalidar ese vínculo antes de cada operación autorizada, ya que un hostname por sí solo no acredita que la rama siga siendo la prevista.
 
-```powershell
-@'
-import nextEnv from '@next/env';
-import { getDatabaseIdentity, selectTargetUrl } from './scripts/run-db-migrate.mjs';
-try {
-  nextEnv.loadEnvConfig(process.cwd());
-  const { host, port, databaseName } = getDatabaseIdentity(new URL(selectTargetUrl('dev')));
-  console.log(host + ':' + port + '/' + databaseName);
-} catch {
-  console.error('No se pudo confirmar el destino DEV.');
-  process.exitCode = 1;
-}
-'@ | node --input-type=module -
-```
+Una vez autorizada la ejecución, proporcionar al proceso `BOOTSTRAP_DATABASE_URL`, `SUPER_ADMIN_EMAIL` y `SUPER_ADMIN_PASSWORD` de forma temporal desde una sesión dedicada. La URL directa debe incluir solo `sslmode=verify-full` y coincidir con la política de host, base y rol. El comando no carga archivos de entorno de Next.js. Usar entrada oculta para los secretos, sin argumentos literales ni archivos. Retirar las variables de la sesión al terminar.
 
-Si el resultado coincide con tu DEV local y el esquema ya está migrado, ejecuta el alta en la misma consola. El prompt oculta la contraseña y el bloque elimina las variables del comando al terminar. Usa al menos 12 caracteres y un máximo de 72 bytes en UTF-8. El script recibe la contraseña temporalmente en su entorno de proceso.
+El comando verifica el certificado y el hostname, y contrasta la base y los roles efectivos antes de una transacción serializable. Se detiene si existe cualquier SUPER_ADMIN o si el correo normalizado ya existe. La contraseña debe tener entre 12 y 128 unidades de cadena JavaScript y ocupar como máximo 72 bytes UTF-8. El nuevo usuario queda activo con un hash bcrypt de coste 12.
 
-```powershell
-$env:SUPER_ADMIN_EMAIL = Read-Host 'Email del primer SUPER_ADMIN'
-$adminSecret = Read-Host 'Contraseña inicial' -AsSecureString
-$adminSecretPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($adminSecret)
-try {
-  $env:SUPER_ADMIN_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($adminSecretPointer)
-  npm.cmd run admin:create-super-admin
-} finally {
-  Remove-Item Env:SUPER_ADMIN_PASSWORD, Env:SUPER_ADMIN_EMAIL -ErrorAction SilentlyContinue
-  [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($adminSecretPointer)
-  $adminSecret.Dispose()
-}
-```
-
-Comportamiento:
-
-- Solo permite creación si no existe ningún `SUPER_ADMIN`. Si hay uno, incluso desactivado, revierte la transacción y sale con código 1. La cuenta existente conserva su contraseña.
-- Rechaza si el email ya existe.
-- No imprime contraseña ni hash.
-- No crea cuentas automáticamente al arrancar la app.
+Ante un COMMIT no confirmado, verificar el resultado en modo de solo lectura antes de decidir si se puede reintentar. Registrar únicamente el resultado y los recuentos, sin credenciales ni hashes.
 
 ## Baja de alumnos
 

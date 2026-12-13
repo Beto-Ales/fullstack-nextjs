@@ -230,7 +230,7 @@ El build **no** migra, no siembra y no ejecuta ningún script de `package.json` 
 4. Respaldar: instantánea o PITR del proveedor, o un `pg_dump` propio, con restauración comprobada antes de seguir.
 5. Aplicar el journal con `npm run db:migrate:dev`. Imprime `[db:migrate:dev] Target => host:puerto/base` antes de ejecutar y rechaza bases con nombre de prueba o que coincidan con `TEST_DATABASE_URL`. No usar `npm run db:migrate:test`: ese comando aprovisiona un PostgreSQL desechable y no debe apuntar al proveedor.
 6. Verificar el resultado: `select count(*) from drizzle.__drizzle_migrations;` debe devolver **17**, y `select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 1;` debe corresponder a la última migración, `0016`. El ensayo de 11.1 comprueba esa misma tabla con `pg_restore` y comparación de journal.
-7. Crear la cuenta administradora una sola vez, con `SUPER_ADMIN_EMAIL` y `SUPER_ADMIN_PASSWORD` en la sesión y nunca en Vercel: `npm run admin:create-super-admin`.
+7. Para el alta inicial, seguir el [procedimiento de bootstrap autorizado](authentication.md#creación-inicial-del-superadministrador).
 8. Publicar la normativa inicial desde la aplicación y solo después materializar las sesiones con `npm run academic:generate-sessions`. El script aborta con «Missing initial academic regulation» si se ejecuta antes; no crea normativa por su cuenta.
 
 Las migraciones son aditivas y **no tienen vuelta atrás**. Un rollback de código no revierte el esquema (ver [apartado 14](#14-rollback-y-continuidad)).
@@ -556,7 +556,7 @@ npm run db:inspect -- connection
 
 ### 17.7 Usuario administrador ficticio
 
-El procedimiento existente (`npm run admin:create-super-admin`) exige `DATABASE_URL`, `SUPER_ADMIN_EMAIL` y `SUPER_ADMIN_PASSWORD`, usa transacción serializable con bcrypt de coste 12 y aborta si ya existe un SUPER_ADMIN. Se ejecuta **una sola vez** con la cadena directa y credenciales nuevas de un usuario ficticio, introducidas también con `Read-Host -AsSecureString`; la contraseña no se guarda en el repositorio, ni en documentación, ni en registros. No se crea ninguna ruta de bootstrap administrativo por HTTP. Si el comando falla, se documenta el bloqueo antes de improvisar una alternativa.
+El alta inicial se rige por el [procedimiento de bootstrap autorizado](authentication.md#creación-inicial-del-superadministrador). El comando usa una conexión dedicada y una política de destino independiente. No se ejecuta desde Vercel ni mediante una ruta HTTP.
 
 ### 17.8 Publicación y primer despliegue
 
