@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 
 // Enable only after matching the exact direct hostname against the production
 // branch in the Neon console and reviewing the resulting source change.
-const productionTarget = { host: null, database: "neondb", user: "neondb_owner" };
+const productionTarget = { host: "ep-rapid-mud-bhma9m9r.c-10.eu-central-1.aws.neon.tech", database: "neondb", user: "neondb_owner" };
 
 class BootstrapError extends Error {}
 

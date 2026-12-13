@@ -113,13 +113,13 @@ Un abuso sostenido puede agotar repetidamente el presupuesto de un correo conoci
 
 ## Creación inicial del superadministrador
 
-El comando `npm run admin:create-super-admin` queda reservado al destino Neon Production aprobado. El hostname directo todavía no está habilitado en el código. Antes de habilitarlo, cotejarlo de forma independiente con el endpoint directo de la rama Production en el panel de Neon y revisar el cambio de política. Revalidar ese vínculo antes de cada operación autorizada, ya que un hostname por sí solo no acredita que la rama siga siendo la prevista.
+La política del bootstrap fija el endpoint directo aprobado de Neon Production. El comando requiere autorización operativa específica. Antes de crear el primer SUPER_ADMIN, pendiente de ejecución, reconfirmar en Neon Console que el endpoint sigue asociado a la rama Production. Si el compute cambia o se reasigna, detenerse y revisar la política.
 
-Una vez autorizada la ejecución, proporcionar al proceso `BOOTSTRAP_DATABASE_URL`, `SUPER_ADMIN_EMAIL` y `SUPER_ADMIN_PASSWORD` de forma temporal desde una sesión dedicada. La URL directa debe incluir solo `sslmode=verify-full` y coincidir con la política de host, base y rol. El comando no carga archivos de entorno de Next.js. Usar entrada oculta para los secretos, sin argumentos literales ni archivos. Retirar las variables de la sesión al terminar.
+Una vez autorizada la ejecución, proporcionar al proceso `BOOTSTRAP_DATABASE_URL`, `SUPER_ADMIN_EMAIL` y `SUPER_ADMIN_PASSWORD` de forma temporal desde una sesión dedicada. Obtener la URL por un canal seguro separado de la política versionada. Nunca configurar BOOTSTRAP_DATABASE_URL en Vercel. La URL directa debe incluir solo `sslmode=verify-full` y coincidir con la política de host, base y rol. El comando no carga archivos de entorno de Next.js. Usar entrada oculta para los secretos, sin argumentos literales ni archivos. Retirar las variables de la sesión al terminar.
 
 El comando verifica el certificado y el hostname, y contrasta la base y los roles efectivos antes de una transacción serializable. Se detiene si existe cualquier SUPER_ADMIN o si el correo normalizado ya existe. La contraseña debe tener entre 12 y 128 unidades de cadena JavaScript y ocupar como máximo 72 bytes UTF-8. El nuevo usuario queda activo con un hash bcrypt de coste 12.
 
-Ante un COMMIT no confirmado, verificar el resultado en modo de solo lectura antes de decidir si se puede reintentar. Registrar únicamente el resultado y los recuentos, sin credenciales ni hashes.
+Ante un COMMIT no confirmado, evitar reintentos automáticos y verificar el resultado en modo de solo lectura antes de decidir si se puede reintentar. Registrar únicamente el resultado y los recuentos, sin credenciales ni hashes.
 
 ## Baja de alumnos
 

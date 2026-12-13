@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runBootstrap } from "./create-super-admin.mjs";
 
-const approved = { host: "ep-fixture.eu.neon.tech", database: "neondb", user: "neondb_owner" };
-const url = "postgresql://neondb_owner:synthetic-db-secret@ep-fixture.eu.neon.tech/neondb?sslmode=verify-full";
+const approved = { host: "ep-rapid-mud-bhma9m9r.c-10.eu-central-1.aws.neon.tech", database: "neondb", user: "neondb_owner" };
+test("the local policy in the script matches the independently approved target", () => {
+  const source = readFileSync(new URL("./create-super-admin.mjs", import.meta.url), "utf8");
+  assert.ok(source.includes(
+    `const productionTarget = { host: "${approved.host}", database: "${approved.database}", user: "${approved.user}" };`,
+  ));
+});
+const url = `postgresql://neondb_owner:synthetic-db-secret@${approved.host}/neondb?sslmode=verify-full`;
 const password = "🙂".repeat(18);
 
 async function scenario({ override = {}, target = approved, socket = {}, identity = {}, stop, failure } = {}) {
@@ -49,8 +56,9 @@ for (const [label, override, target] of [
   ["missing dedicated URL", { BOOTSTRAP_DATABASE_URL: undefined }],
   ["generic URL cannot substitute", { BOOTSTRAP_DATABASE_URL: undefined, DATABASE_URL: url }],
   ["unapproved target", {}, { ...approved, host: null }],
-  ["unexpected host", { BOOTSTRAP_DATABASE_URL: url.replace("ep-fixture", "ep-other") }],
-  ["pooled host", { BOOTSTRAP_DATABASE_URL: url.replace("ep-fixture", "ep-fixture-pooler") }],
+  ["unexpected host", { BOOTSTRAP_DATABASE_URL: url.replace("ep-rapid-mud-bhma9m9r", "ep-other") }],
+  ["pooled host", { BOOTSTRAP_DATABASE_URL: url.replace("ep-rapid-mud-bhma9m9r", "ep-rapid-mud-bhma9m9r-pooler") }],
+  ["unexpected region", { BOOTSTRAP_DATABASE_URL: url.replace("eu-central-1", "us-east-2") }],
   ["incorrect database", { BOOTSTRAP_DATABASE_URL: url.replace("/neondb?", "/other?") }],
   ["incorrect role", { BOOTSTRAP_DATABASE_URL: url.replace("neondb_owner", "other") }],
   ["unsafe TLS mode", { BOOTSTRAP_DATABASE_URL: url.replace("verify-full", "require") }],
