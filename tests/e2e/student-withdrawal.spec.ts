@@ -22,14 +22,18 @@ test("the admin withdraws a student and the student loses access", async ({ page
       try {
         const studentPage = await studentContext.newPage();
         await login(studentPage, student);
+        await expect(studentPage).toHaveURL(/\/student$/, { timeout: 20_000 });
+        await studentPage.reload();
         await expect(studentPage).toHaveURL(/\/student$/);
+        await expect(studentPage.getByRole("heading", { name: "Área de alumno" })).toBeVisible();
         await login(page, admin);
         const withdrawal = page.getByRole("region", { name: "Dar de baja a un alumno" });
         const selector = withdrawal.getByLabel("Alumno que causa baja");
-        await selector.selectOption(profileId);
+        await selector.selectOption(profileId, { timeout: 20_000 });
         await withdrawal.getByRole("button", { name: "Confirmar baja" }).click();
         await expect(withdrawal.getByRole("status")).toHaveText("Baja registrada. Reservas ordinarias liberadas: 0. Recuperaciones canceladas: 0.");
         await expect(withdrawal.getByRole("option", { name: new RegExp(student.email, "i") })).toHaveCount(0);
+        await withdrawal.screenshot({ path: test.info().outputPath("baja-registrada.png") });
         await studentPage.reload();
         await expect(studentPage).toHaveURL(/\/login$/);
         await login(studentPage, student);

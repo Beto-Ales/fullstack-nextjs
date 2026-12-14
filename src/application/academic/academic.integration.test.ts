@@ -157,6 +157,32 @@ describe("academic integration (postgres)", () => {
 
     const { withdrawStudent } = await import("@/src/application/academic/student-withdrawal");
     await expect(withdrawStudent(student, { studentProfileId: departing.profileId })).rejects.toMatchObject({ code: "forbidden" });
+    await expect(withdrawStudent(admin, { studentProfileId: "invalid" })).rejects.toHaveProperty("issues");
+    await expect(withdrawStudent(admin, { studentProfileId: randomUUID() })).rejects.toMatchObject({ code: "student_not_found" });
+
+    const readWithdrawalState = async () => (await client.query(
+      `select
+        (select to_jsonb(u) from users u where id=$1) as account,
+        (select jsonb_agg(to_jsonb(s) order by id) from sessions s where user_id=$1) as sessions,
+        (select jsonb_agg(to_jsonb(p) order by id) from student_template_assignments p where student_profile_id=$2) as assignments,
+        (select jsonb_agg(to_jsonb(r) order by id) from class_reservations r where student_profile_id=$2) as reservations,
+        (select to_jsonb(w) from student_withdrawals w where student_user_id=$1) as withdrawal,
+        (select jsonb_agg(to_jsonb(c) order by assignment_id)
+         from student_template_assignment_cancellations c where student_profile_id=$2) as assignment_audit`,
+      [departing.userId, departing.profileId],
+    )).rows;
+    const originalState = await readWithdrawalState();
+    await client.query("alter table student_withdrawals add constraint test_reject_withdrawal_audit check (false) not valid");
+    try {
+      await expect(withdrawStudent(admin, { studentProfileId: departing.profileId })).rejects.toMatchObject({
+        cause: { code: "23514", constraint: "test_reject_withdrawal_audit" },
+      });
+      expect(await readWithdrawalState()).toEqual(originalState);
+      expect(await readLedger()).toEqual(originalLedger);
+    } finally {
+      await client.query("alter table student_withdrawals drop constraint test_reject_withdrawal_audit");
+    }
+
     const attempts = await Promise.all([
       withdrawStudent(admin, { studentProfileId: departing.profileId }),
       withdrawStudent(admin, { studentProfileId: departing.profileId }),
@@ -226,6 +252,7 @@ describe("academic integration (postgres)", () => {
       expect(bookings).toContainEqual({ id, status: "CANCELLED", cancelled_at: account.deactivated_at });
     }
     const finalLedger = await readLedger();
+    expect(await credit.getCreditOverview(admin, { studentProfileId: departing.profileId })).toMatchObject({ availableCredits: 1 });
     expect(finalLedger.filter(({ movement_type }) => movement_type !== "RECOVERY_REFUND")).toEqual(originalLedger);
     expect(finalLedger.filter(({ movement_type }) => movement_type === "RECOVERY_REFUND")).toEqual([{
       id: expect.any(String), movement_type: "RECOVERY_REFUND", amount: 1, related_reservation_id: onTime.reservationId,
