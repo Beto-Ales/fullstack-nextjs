@@ -137,6 +137,92 @@ test("admin reads the full profile at 360 px and returns to the list and session
   });
 });
 
+test("filters student profiles by name, email and status while preserving the selected week", async ({ page }, testInfo) => {
+  await withCreditsAccount("SUPER_ADMIN", async (admin) => {
+    await withCreditsAccount("STUDENT", async (active) => {
+      await withCreditsAccount("STUDENT", async (disabled) => {
+        const activeId = await seedProfile(active, "Marina");
+        const disabledId = await seedProfile(disabled, "Bruno");
+        await disabled.client.query("update users set status = 'DISABLED', deactivated_at = now() where id = $1", [disabled.userId]);
+        const selectedWeek = DateTime.now().setZone(CENTER_TIME_ZONE).startOf("week").plus({ weeks: 2 });
+        const week = selectedWeek.toISODate();
+        await seedBooking(active, activeId, selectedWeek.set({ hour: 17 }));
+        const directoryUrl = `/admin?week=${week}`;
+        await login(page, admin);
+        await expect(page).toHaveURL(/\/admin$/);
+        await page.goto(directoryUrl);
+
+        const directory = page.getByRole("region", { name: "Perfiles de alumnos" });
+        const search = directory.getByRole("searchbox", { name: "Nombre, apellido o email de acceso" });
+        const status = directory.getByLabel("Estado de la cuenta");
+        const profiles = directory.getByRole("list").getByRole("link");
+        const activeLink = directory.getByRole("link", { name: `Marina Perfil · ${active.email}` });
+        const disabledLink = directory.getByRole("link", { name: `Bruno Perfil · ${disabled.email}` });
+        const submit = async (term: string, accountStatus = "") => {
+          await search.fill(term);
+          await status.selectOption(accountStatus);
+          await directory.getByRole("button", { name: "Buscar", exact: true }).click();
+          await expect(page).toHaveURL((url) => url.searchParams.get("week") === week &&
+            url.searchParams.get("studentSearch") === term && url.searchParams.get("studentStatus") === accountStatus);
+        };
+
+        await expect(status).toHaveValue("");
+        await expect(profiles).toHaveText([`Bruno Perfil · ${disabled.email}`, `Marina Perfil · ${active.email}`]);
+        await expect(directory.getByText("2 de 2 perfiles", { exact: true })).toBeVisible();
+        await directory.screenshot({ path: testInfo.outputPath("perfiles-sin-filtros.png") });
+
+        await submit("  mArI  ");
+        await expect(search).toHaveValue("mArI");
+        await expect(profiles).toHaveCount(1);
+        await expect(activeLink).toBeVisible();
+
+        await submit("eRFi");
+        await expect(profiles).toHaveCount(2);
+        await submit(active.email.split("@")[0].slice(0, -1).toUpperCase());
+        await expect(profiles).toHaveCount(1);
+        await expect(activeLink).toBeVisible();
+
+        await submit("", "ACTIVE");
+        await expect(profiles).toHaveCount(1);
+        await expect(activeLink).toBeVisible();
+        await submit("", "DISABLED");
+        await expect(profiles).toHaveCount(1);
+        await expect(disabledLink).toBeVisible();
+        for (const selector of [page.getByLabel("Alumno que causa baja"), page.locator("#enrollment-student")]) {
+          await expect(selector.locator(`option[value="${activeId}"]`)).toHaveCount(1);
+          await expect(selector.locator(`option[value="${disabledId}"]`)).toHaveCount(0);
+        }
+        const creditSelector = page.locator("select#studentProfileId");
+        await expect(creditSelector.locator(`option[value="${activeId}"]`)).toHaveCount(1);
+        await expect(creditSelector.locator(`option[value="${disabledId}"]`)).toHaveCount(1);
+
+        await submit("bru", "DISABLED");
+        await expect(directory.getByText("1 de 2 perfiles", { exact: true })).toBeVisible();
+        await expect(disabledLink).toBeVisible();
+        await directory.screenshot({ path: testInfo.outputPath("perfiles-filtrados.png") });
+        await submit("mari", "DISABLED");
+        await expect(directory.getByText("No se encontraron alumnos con estos filtros.")).toBeVisible();
+
+        await directory.getByRole("link", { name: "Limpiar filtros" }).click();
+        await expect(page).toHaveURL(`${directoryUrl}#perfiles-de-alumnos`);
+        await expect(search).toHaveValue("");
+        await expect(status).toHaveValue("");
+        await expect(profiles).toHaveCount(2);
+
+        const invalid = await page.goto(`${directoryUrl}&studentSearch=Marina&studentSearch=Bruno&studentStatus=UNKNOWN`);
+        expect(invalid?.status()).toBe(200);
+        await expect(search).toHaveValue("");
+        await expect(status).toHaveValue("");
+        await expect(profiles).toHaveCount(2);
+
+        await activeLink.click();
+        await expect(page).toHaveURL(`/admin/alumnos/${activeId}?week=${week}`);
+        await expect(page.getByRole("heading", { name: "Marina Perfil", exact: true })).toBeVisible();
+      });
+    });
+  });
+});
+
 test("direct profile URLs enforce the role and return a generic 404 to the administrator", async ({ page, browser, baseURL }) => {
   await withCreditsAccount("SUPER_ADMIN", async (admin) => {
     await withCreditsAccount("STUDENT", async (target) => {
@@ -144,10 +230,16 @@ test("direct profile URLs enforce the role and return a generic 404 to the admin
         const profileId = await seedProfile(target, "Privada");
         await seedProfile(visitor, "Visitante");
         const url = `/admin/alumnos/${profileId}`;
+        const filteredDirectory = "/admin?studentSearch=Privada&studentStatus=ACTIVE";
+        await page.goto(filteredDirectory);
+        await expect(page).toHaveURL(/\/login$/);
         await page.goto(url);
         await expect(page).toHaveURL(/\/login$/);
         await login(page, visitor);
         await expect(page).toHaveURL(/\/student$/);
+        await page.goto(filteredDirectory);
+        await expect(page).toHaveURL(/\/student$/);
+        await expect(page.getByRole("searchbox", { name: "Nombre, apellido o email de acceso" })).toHaveCount(0);
         await page.goto(url);
         await expect(page).toHaveURL(/\/student$/);
         await expect(page.getByText(target.email, { exact: true })).toHaveCount(0);
