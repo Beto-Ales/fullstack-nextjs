@@ -30,6 +30,8 @@ type AdminPageProps = {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 };
 
+const STUDENT_SEARCH_MAX_LENGTH = 1024;
+
 async function createOneOffClassFormAction(formData: FormData) {
   "use server";
 
@@ -85,6 +87,15 @@ export default async function AdminHomePage({ searchParams }: AdminPageProps) {
     .innerJoin(users, eq(users.id, studentProfiles.userId))
     .orderBy(studentProfiles.lastName, studentProfiles.firstName);
   const activeStudents = students.filter(({ status }) => status === "ACTIVE");
+  const requestedSearch = typeof query.studentSearch === "string" ? query.studentSearch.trim() : "";
+  const studentSearch = requestedSearch.length <= STUDENT_SEARCH_MAX_LENGTH ? requestedSearch : "";
+  const studentStatus = query.studentStatus === "ACTIVE" || query.studentStatus === "DISABLED"
+    ? query.studentStatus : "";
+  const searchTerm = studentSearch.toLowerCase();
+  const matchingStudents = students.filter(({ firstName, lastName, email, status }) =>
+    (!studentStatus || status === studentStatus) &&
+    (!searchTerm || [firstName, lastName, email].some((value) => value.toLowerCase().includes(searchTerm))),
+  );
 
   const creditOverview = selectedStudentProfileId
     ? await getCreditOverview({ userId: user.userId, role: user.role }, { studentProfileId: selectedStudentProfileId })
@@ -145,9 +156,31 @@ export default async function AdminHomePage({ searchParams }: AdminPageProps) {
       <StudentWithdrawalForm students={activeStudents} query={query} />
       <section aria-labelledby="perfiles-de-alumnos" className="dashboard-section">
         <h2 id="perfiles-de-alumnos" tabIndex={-1}>Perfiles de alumnos</h2>
-        {students.length === 0 ? <p>No hay alumnos registrados.</p> : (
+        <form method="get" action="/admin#perfiles-de-alumnos" key={JSON.stringify([studentSearch, studentStatus])}>
+          <input type="hidden" name="week" value={week.toISODate()!} />
+          <div>
+            <label htmlFor="studentSearch">Nombre, apellido o email de acceso</label>
+            <input id="studentSearch" name="studentSearch" type="search" defaultValue={studentSearch}
+              maxLength={STUDENT_SEARCH_MAX_LENGTH} aria-describedby="student-search-history" />
+          </div>
+          <div>
+            <label htmlFor="studentStatus">Estado de la cuenta</label>
+            <select id="studentStatus" name="studentStatus" defaultValue={studentStatus}>
+              <option value="">Todos</option>
+              <option value="ACTIVE">Activos</option>
+              <option value="DISABLED">Desactivados</option>
+            </select>
+          </div>
+          <button type="submit">Buscar</button>{" "}
+          <Link href={`/admin?week=${week.toISODate()}#perfiles-de-alumnos`} prefetch={false}>Limpiar filtros</Link>
+          <p id="student-search-history">El término de búsqueda puede quedar en el historial del navegador.</p>
+        </form>
+        <p>{matchingStudents.length} de {students.length} perfiles</p>
+        {students.length === 0 && <p>No hay alumnos registrados.</p>}
+        {students.length > 0 && matchingStudents.length === 0 && <p>No se encontraron alumnos con estos filtros.</p>}
+        {matchingStudents.length > 0 && (
           <ul>
-            {students.map(({ id, firstName, lastName, email, status }) => (
+            {matchingStudents.map(({ id, firstName, lastName, email, status }) => (
               <li key={id}>
                 <Link href={`/admin/alumnos/${id}?week=${week.toISODate()}`} prefetch={false}>
                   {firstName} {lastName} · {email}
