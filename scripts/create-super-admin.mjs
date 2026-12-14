@@ -12,6 +12,17 @@ function reject(message) {
   throw new BootstrapError(message);
 }
 
+export function validBootstrapPassword(password) {
+  return typeof password === "string" && password.length >= 12 && password.length <= 128
+    && Buffer.byteLength(password, "utf8") <= 72;
+}
+
+export function bootstrapEmailSchema(z) {
+  return z.string().max(1024)
+    .transform((value) => value.trim().replace(/\s+/g, "").toLowerCase())
+    .pipe(z.email());
+}
+
 export function readTarget(raw, approved) {
   if (!raw) reject("BOOTSTRAP_DATABASE_URL is required.");
   if (!approved.host || !/^ep-[a-z0-9-]+(?:\.[a-z0-9-]+)+\.neon\.tech$/.test(approved.host)
@@ -55,8 +66,7 @@ export async function runBootstrap({ env, approved, createClient, parseEmail, ha
     const config = readTarget(env.BOOTSTRAP_DATABASE_URL, approved);
     const email = parseEmail(env.SUPER_ADMIN_EMAIL);
     const password = env.SUPER_ADMIN_PASSWORD;
-    if (!email || typeof password !== "string" || password.length < 12 || password.length > 128
-      || Buffer.byteLength(password, "utf8") > 72) {
+    if (!email || !validBootstrapPassword(password)) {
       reject("Invalid super admin input.");
     }
 
@@ -123,9 +133,7 @@ async function main() {
   const [{ Client }, { default: bcrypt }, { z }] = await Promise.all([
     import("pg"), import("bcrypt"), import("zod"),
   ]);
-  const emailSchema = z.string().max(1024)
-    .transform((value) => value.trim().replace(/\s+/g, "").toLowerCase())
-    .pipe(z.email());
+  const emailSchema = bootstrapEmailSchema(z);
   process.exitCode = await runBootstrap({
     env: process.env,
     approved: productionTarget,
