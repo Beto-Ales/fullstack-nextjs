@@ -22,7 +22,7 @@ import { withDisposablePostgres } from "./run-postgres-tests.mjs";
 const exec = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
 const nextCli = join(root, "node_modules", "next", "dist", "bin", "next");
-const headTag = "0016_habitual_reservation_provenance";
+const headTag = "0017_student_withdrawal_event_ids";
 const persistentContainers = ["fullstack_nextjs_postgres_dev", "fullstack_nextjs_postgres_test"];
 const seededTables = [
   "app_metadata", "users", "sessions", "student_profiles", "class_templates", "student_template_assignments",
@@ -671,7 +671,7 @@ async function rehearse(inheritedEnv, backupFile, hmacKey) {
         await waitForApplication(server, port);
         const adminCookie = `__Host-artwork_session=${tokens.admin.token}`;
         const studentCookie = `__Host-artwork_session=${tokens.student.token}`;
-        expectPage("smoke-home", await httpRequest(server, port, "/"), "notes app", server);
+        expectPage("smoke-home", await httpRequest(server, port, "/"), "Art Workshop Copenhagen", server);
         const login = await httpRequest(server, port, "/login");
         expectPage("smoke-login", login, "Iniciar sesión", server);
         check("smoke-login-form", login.body.includes("<form"), "el formulario de acceso no se renderizó");
@@ -708,7 +708,7 @@ async function rehearse(inheritedEnv, backupFile, hmacKey) {
         check(
           "smoke-still-at-head",
           afterRequests.journal.length === expected.length && schemaFingerprint(afterRequests.catalog) === head.catalogHash,
-          "el esquema dejó de coincidir con 0016 tras el arranque",
+          `el esquema dejó de coincidir con ${headTag} tras el arranque`,
         );
       } finally {
         await stopNext(server);

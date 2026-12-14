@@ -212,6 +212,7 @@ describe("academic integration (postgres)", () => {
     )).rows;
     const audit = await readAudit();
     expect(audit).toEqual([{
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/i),
       student_user_id: departing.userId, withdrawn_by_user_id: admin.userId, withdrawn_at: account.deactivated_at,
       ended_assignment_ids: expect.arrayContaining([assignmentId]),
       released_reservation_ids: expect.arrayContaining(reservationIds.slice(1)),

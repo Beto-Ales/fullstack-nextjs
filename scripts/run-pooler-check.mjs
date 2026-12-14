@@ -13,7 +13,7 @@ import { withDisposablePostgres } from "./run-postgres-tests.mjs";
 const exec = promisify(execFile);
 const POOLER_IMAGE = "edoburu/pgbouncer:latest";
 const POOLER_POOL_SIZE = 5;
-const HEAD_TAG = "0016_habitual_reservation_provenance";
+const HEAD_TAG = "0017_student_withdrawal_event_ids";
 const PERSISTENT_CONTAINERS = ["fullstack_nextjs_postgres_dev", "fullstack_nextjs_postgres_test"];
 const ABSENCE_LOCK = 903000042;
 const HABITUAL_LOCK = 903000044;
@@ -441,7 +441,7 @@ async function runPoolerChecks(env, { checkInterrupted }) {
   } finally {
     await directClient.end();
   }
-  check("migration.direct", directState.journal.length === 17 && directState.journal.at(-1)?.hash === headEntry.hash
+  check("migration.direct", directState.journal.length === 18 && directState.journal.at(-1)?.hash === headEntry.hash
     && directState.journal.at(-1)?.when === headEntry.when,
   `el journal de la conexión directa no alcanzó ${HEAD_TAG} (${directState.journal.length} entradas).`);
   observe("postgres.version", directState.identity.version);
