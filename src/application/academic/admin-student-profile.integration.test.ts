@@ -482,4 +482,35 @@ describe("admin student profile (postgres)", () => {
     ]);
     expect(profile?.totals.attended).toBe(1);
   });
+
+  it("attributes reservations to multiple withdrawal events without duplicating profile or calendar counts", async () => {
+    const ordinary = await reserve("2031-01-20", { status: "CANCELLED" });
+    const recovery = await reserve("2031-01-21", { origin: "MAKEUP", status: "CANCELLED" });
+    await reserve("2031-01-22", { status: "CANCELLED" });
+    const attended = await reserve("2031-01-23");
+    vi.setSystemTime(new Date("2031-01-24T12:00:00Z"));
+    await academic.recordAttendance(admin, { ...attended, outcome: "PRESENT" });
+    const { getAdminWeeklyOverview } = await import("./admin-calendar-service");
+
+    await client.query("alter table student_withdrawals drop constraint student_withdrawals_student_user_id_unique");
+    try {
+      await client.query(`insert into student_withdrawals
+        (student_user_id, withdrawn_by_user_id, withdrawn_at, ended_assignment_ids, released_reservation_ids, cancelled_recoveries)
+        values ($1, $2, '2031-01-19 12:00Z', '[]', $3, '[]'), ($1, $2, '2031-01-20 12:00Z', '[]', '[]', $4)`,
+      [student.userId, admin.userId, JSON.stringify([ordinary.reservationId]),
+        JSON.stringify([{ reservationId: recovery.reservationId, refunded: false, refundRestoredCredit: false }])]);
+
+      const profile = await getProfile(admin, studentProfileId);
+      expect(profile?.history.items).toHaveLength(4);
+      expect(profile?.history.items.filter((item) => item.withdrawalCancellation).map((item) => item.reservationId))
+        .toEqual([recovery.reservationId, ordinary.reservationId]);
+      expect(profile?.totals.attended).toBe(1);
+      const week = await getAdminWeeklyOverview(admin, "2031-01-20", new Date());
+      expect(week.activity).toMatchObject({ attended: 1, other: 2, unknown: 1 });
+    } finally {
+      await client.query("delete from student_withdrawals where student_user_id = $1", [student.userId]);
+      await client.query(`alter table student_withdrawals
+        add constraint student_withdrawals_student_user_id_unique unique (student_user_id)`);
+    }
+  });
 });

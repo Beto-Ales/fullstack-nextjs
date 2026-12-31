@@ -25,7 +25,7 @@ const DATABASE = "neondb";
 const ROLE = "postgres";
 const IMAGES = { 15: "postgres:15", 18: "postgres:18.7" };
 const DATA_DIRS = { 15: "/var/lib/postgresql/data", 18: "/var/lib/postgresql" };
-const HEAD_TAG = "0016_habitual_reservation_provenance";
+const HEAD_TAG = "0017_student_withdrawal_event_ids";
 const RESERVED_PORTS = new Set([5432, 5433]);
 const PERSISTENT_CONTAINERS = ["fullstack_nextjs_postgres_dev", "fullstack_nextjs_postgres_test"];
 const ADVISORY_LOCK = 903000042;
@@ -165,7 +165,7 @@ async function runMajor(major, runId) {
     check(`${major}-fresh-database`, emptyCatalog(empty), "la base desechable no está vacía antes de migrar");
 
     const expected = expectedJournal();
-    check(`${major}-migration-source`, expected.length === 17 && expected.at(-1).tag === HEAD_TAG,
+    check(`${major}-migration-source`, expected.length === 18 && expected.at(-1).tag === HEAD_TAG,
       `el repositorio aporta ${expected.length} migraciones y espera ${HEAD_TAG}`);
 
     await migrate(drizzle(client), { migrationsFolder });

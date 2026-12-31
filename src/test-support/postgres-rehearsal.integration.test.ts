@@ -243,6 +243,46 @@ it("checks each migration prefix and rejects schema drift without a journal chan
   });
 }, 30_000);
 
+it("upgrades historical withdrawals from 0016 and accepts inserts from the previous application", async () => {
+  await withRehearsal(async (resource) => {
+    const { client } = resource;
+    const previous = expectedJournal().findIndex(({ tag }) => tag === "0016_habitual_reservation_provenance");
+    expect(previous).toBeGreaterThanOrEqual(0);
+    await applyMigrations(resource, migrations.slice(0, previous + 1));
+    await client.query(`insert into users (id,email,email_normalized,password_hash,role)
+      values ('admin','admin@example.invalid','admin@example.invalid','fixture','SUPER_ADMIN'),
+        ('historic-1','one@example.invalid','one@example.invalid','fixture','STUDENT'),
+        ('historic-2','two@example.invalid','two@example.invalid','fixture','STUDENT'),
+        ('legacy-write','three@example.invalid','three@example.invalid','fixture','STUDENT')`);
+    const insertWithdrawal = (studentId: string, actorId: string) => client.query(`insert into student_withdrawals
+      (student_user_id,withdrawn_by_user_id,withdrawn_at,ended_assignment_ids,released_reservation_ids,cancelled_recoveries)
+      values ($1,$2,'2031-01-20 16:00:00.123456Z','["assignment"]','["ordinary"]',
+        '[{"reservationId":"recovery","refunded":true,"refundRestoredCredit":false}]')`, [studentId, actorId]);
+    await insertWithdrawal("historic-1", "admin");
+    await insertWithdrawal("historic-2", "admin");
+    const readHistory = () => client.query(`select to_jsonb(w) - 'id' as event from student_withdrawals w
+      where student_user_id in ('historic-1','historic-2') order by student_user_id`);
+    const before = (await readHistory()).rows;
+    await applyMigrations(resource);
+    expect((await readHistory()).rows).toEqual(before);
+    await insertWithdrawal("legacy-write", "admin");
+    const { rows } = await client.query("select id from student_withdrawals");
+    const ids = rows.map(({ id }: { id: string }) => id);
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(3);
+    for (const id of ids) expect(id).toMatch(/^[0-9a-f-]{36}$/i);
+    await expect(insertWithdrawal("historic-1", "admin")).rejects.toMatchObject({
+      code: "23505", constraint: "student_withdrawals_student_user_id_unique",
+    });
+    await expect(insertWithdrawal("missing", "admin")).rejects.toMatchObject({
+      code: "23503", constraint: "student_withdrawals_student_user_id_users_id_fk",
+    });
+    await expect(client.query("update student_withdrawals set withdrawn_by_user_id='missing' where student_user_id='legacy-write'"))
+      .rejects.toMatchObject({ code: "23503", constraint: "student_withdrawals_withdrawn_by_user_id_users_id_fk" });
+    expect(checkDatabaseState(await readState(resource))).toMatchObject({ pending: [], errors: [] });
+  });
+}, 30_000);
+
 it("rejects a persistent port and checks explicit cluster identity and startup configuration", async () => {
   await withRehearsal(async (resource, env) => {
     const persistent = new URL(resource.run.connectionString);

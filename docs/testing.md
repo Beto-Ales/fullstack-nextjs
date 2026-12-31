@@ -25,7 +25,7 @@ Dejar lista una infraestructura de pruebas segura y mantenible, sin tocar datos 
 | `npm run test:e2e` | Chromium con Next.js dedicado y una instancia desechable distinta. |
 | `npm run test:e2e:pending` | Regresión de créditos pendientes, con una versión sintética de normativa en otra instancia desechable. |
 | `npm run test:verify` | Vitest completo, Chromium y la regresión de créditos pendientes. Cada etapa debe aprobar. |
-| `npm run staging:rehearse` | Ensayo de despliegue sobre PostgreSQL 15 desechable: migraciones hasta `0016`, datos sintéticos, respaldo y restauración, compilación, arranque y humo HTTP. |
+| `npm run staging:rehearse` | Ensayo de despliegue sobre PostgreSQL 15 desechable con migraciones hasta `0017`, datos sintéticos, respaldo y restauración, compilación, arranque y humo HTTP. |
 | `npm run staging:verify` | `typecheck`, `lint`, `drizzle-kit check`, el ensayo H08 y el ensayo de despliegue. |
 
 Para las pruebas de escritura, iniciar Docker y disponer localmente de la imagen `postgres:15`. Si falta, ejecutar `docker pull postgres:15`. Para Chromium, instalar el navegador con `npx playwright install chromium` si hace falta. El repositorio carece de pipeline de CI. Un agente de CI puede preparar esos requisitos y ejecutar `npm run test:verify` sin credenciales persistentes.

@@ -53,11 +53,15 @@ export const cancellationSource = sql<"STUDENT_REQUEST" | "ADMIN_DECISION" | nul
     case when ${cancellationActorId} = ${studentProfiles.userId} then 'STUDENT_REQUEST'::reservation_cancellation_source end)
   end`;
 
-export const withdrawalCancellation = sql<boolean>`coalesce(
-  ${studentWithdrawals.releasedReservationIds} @> jsonb_build_array(${classReservations.id})
-  or ${studentWithdrawals.cancelledRecoveries} @> jsonb_build_array(jsonb_build_object('reservationId', ${classReservations.id})),
-  false
-)`;
+export function withdrawalCancellation(reader: Pick<typeof db, "select">) {
+  return exists(reader.select({ id: studentWithdrawals.studentUserId }).from(studentWithdrawals).where(and(
+    eq(studentWithdrawals.studentUserId, studentProfiles.userId),
+    or(
+      sql`${studentWithdrawals.releasedReservationIds} @> jsonb_build_array(${classReservations.id})`,
+      sql`${studentWithdrawals.cancelledRecoveries} @> jsonb_build_array(jsonb_build_object('reservationId', ${classReservations.id}))`,
+    ),
+  )));
+}
 
 export function sessionCancellation(reader: Pick<typeof db, "select">) {
   return exists(reader.select({ id: classSessionEdits.id }).from(classSessionEdits).where(and(

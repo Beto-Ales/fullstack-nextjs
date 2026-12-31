@@ -12,7 +12,7 @@ import type { UserRole } from "@/src/domain/auth/roles";
 import { resolveCenterWeek } from "@/src/domain/time/center-week";
 import { db } from "@/src/infrastructure/db/client";
 import { activeHabitualStudents, sessionUsageCounts } from "@/src/infrastructure/db/habitual-reservations.mjs";
-import { classReservations, classSessions, classTemplates, reservationAttendanceRecords, reservationCancellations, sessionCapacityBlocks, studentProfiles, studentWithdrawals, users } from "@/src/infrastructure/db/schema";
+import { classReservations, classSessions, classTemplates, reservationAttendanceRecords, reservationCancellations, sessionCapacityBlocks, studentProfiles, users } from "@/src/infrastructure/db/schema";
 import { ApplicationError } from "@/src/infrastructure/errors";
 
 function requireCalendarAdmin(actor: { role: UserRole }) {
@@ -113,7 +113,7 @@ async function readWeeklyActivity(reader: AdminSessionReader, range: SQL, now: D
   );
   const student = eq(cancellationSource, "STUDENT_REQUEST");
   const admin = eq(cancellationSource, "ADMIN_DECISION");
-  const documented = or(withdrawalCancellation, sessionCancellation(reader));
+  const documented = or(withdrawalCancellation(reader), sessionCancellation(reader));
   const [counts] = await reader.select({
     attended: countWhen(and(eligible, eq(reservationAttendanceRecords.outcome, "ATTENDED"))),
     absent: countWhen(and(eligible, eq(reservationAttendanceRecords.outcome, "ABSENT"))),
@@ -129,7 +129,6 @@ async function readWeeklyActivity(reader: AdminSessionReader, range: SQL, now: D
     .innerJoin(studentProfiles, eq(studentProfiles.id, classReservations.studentProfileId))
     .leftJoin(reservationCancellations, eq(reservationCancellations.reservationId, classReservations.id))
     .leftJoin(reservationAttendanceRecords, and(currentClassAttendance, eq(reservationAttendanceRecords.classSessionId, classSessions.id)))
-    .leftJoin(studentWithdrawals, eq(studentWithdrawals.studentUserId, studentProfiles.userId))
     .where(range);
   return counts;
 }

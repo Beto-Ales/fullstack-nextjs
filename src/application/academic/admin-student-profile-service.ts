@@ -16,7 +16,7 @@ import type { UserRole } from "@/src/domain/auth/roles";
 import { db } from "@/src/infrastructure/db/client";
 import {
   classReservations, classSessions, classTemplates, reservationAttendanceRecords, reservationCancellations,
-  studentProfileEdits, studentProfiles, studentTemplateAssignmentCancellations, studentWithdrawals, users,
+  studentProfileEdits, studentProfiles, studentTemplateAssignmentCancellations, users,
 } from "@/src/infrastructure/db/schema";
 import { ApplicationError } from "@/src/infrastructure/errors";
 
@@ -218,7 +218,7 @@ function selectClassActivity(reader: TransactionClient) {
     habitual: sql<boolean>`coalesce(${reservationCancellations.isHabitualReservation}, ${reservationHasHabitualAssignment})`,
     cancelled: sql<boolean>`${cancelled}`,
     cancellationSource,
-    withdrawalCancellation,
+    withdrawalCancellation: sql<boolean>`${withdrawalCancellation(reader)}`,
     sessionCancellation: sql<boolean>`${sessionCancellation(reader)}`,
     cancellationType: reservationCancellations.cancellationType,
     cancellationActorEmail: cancellationActor.email,
@@ -236,7 +236,6 @@ function selectClassActivity(reader: TransactionClient) {
     .leftJoin(classTemplates, eq(classTemplates.id, classSessions.templateId))
     .leftJoin(reservationCancellations, eq(reservationCancellations.reservationId, classReservations.id))
     .leftJoin(reservationAttendanceRecords, currentClassAttendance)
-    .leftJoin(studentWithdrawals, eq(studentWithdrawals.studentUserId, studentProfiles.userId))
     .leftJoin(cancellationActor, eq(cancellationActor.id, cancellationActorId))
     .leftJoin(attendanceActor, eq(attendanceActor.id, reservationAttendanceRecords.recordedByUserId));
 }
